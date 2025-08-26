@@ -18,14 +18,18 @@ from PIL import Image, ImageDraw
 from src.core import YAMLConfig
 
 
-def convert_to_coco_format(results, score_thresh):
+def convert_to_coco_format(results, score_thresh, labels_list=None):
     images = []
     annotations = []
     categories = []
 
-    # Assuming categories are from 1 to 91 like in COCO
-    for i in range(1, 92):
-        categories.append({'id': i, 'name': str(i), 'supercategory': 'object'})
+    if labels_list:
+        for i, label_name in enumerate(labels_list):
+            categories.append({'id': i + 1, 'name': label_name, 'supercategory': 'object'})
+    else:
+        # Assuming categories are from 1 to 91 like in COCO
+        for i in range(1, 92):
+            categories.append({'id': i, 'name': str(i), 'supercategory': 'object'})
 
     ann_id = 1
     for result in results:
@@ -44,6 +48,10 @@ def convert_to_coco_format(results, score_thresh):
             if scores[i] < score_thresh:
                 continue
 
+            category_id = int(labels[i])
+            if labels_list and not (1 <= category_id <= len(labels_list)):
+                continue
+
             x1, y1, x2, y2 = boxes[i]
             width = x2 - x1
             height = y2 - y1
@@ -51,7 +59,7 @@ def convert_to_coco_format(results, score_thresh):
             annotations.append({
                 "id": ann_id,
                 "image_id": result['image_id'],
-                "category_id": int(labels[i]),
+                "category_id": category_id,
                 "bbox": [float(x1), float(y1), float(width), float(height)],
                 "area": float(width * height),
                 "score": float(scores[i]),
@@ -99,6 +107,15 @@ def main(args, ):
     image_extensions = ['.jpg', '.jpeg', '.png', '.bmp', '.tif', '.tiff']
     image_files = [os.path.join(args.im_dir, f) for f in os.listdir(args.im_dir) if os.path.splitext(f)[1].lower() in image_extensions]
 
+    labels_list = None
+    if args.labels:
+        try:
+            with open(args.labels, 'r', encoding='utf-8') as f:
+                labels_list = [line.strip() for line in f.readlines()]
+        except FileNotFoundError:
+            print(f"Labels file not found at {args.labels}. Proceeding without custom labels.")
+
+
     results = []
     for i, im_file in enumerate(image_files):
         im_pil = Image.open(im_file).convert('RGB')
@@ -126,9 +143,9 @@ def main(args, ):
 
     # draw([im_pil], labels, boxes, scores)
 
-    coco_results = convert_to_coco_format(results, args.score_thresh)
-    with open(args.output_file, 'w') as f:
-        json.dump(coco_results, f, indent=4)
+    coco_results = convert_to_coco_format(results, args.score_thresh, labels_list=labels_list)
+    with open(args.output_file, 'w', encoding='utf-8') as f:
+        json.dump(coco_results, f, indent=4, ensure_ascii=False)
 
 
 if __name__ == '__main__':
@@ -137,6 +154,7 @@ if __name__ == '__main__':
     parser.add_argument('-c', '--config', type=str, )
     parser.add_argument('-r', '--resume', type=str, )
     parser.add_argument('--im-dir', type=str, help='path to image directory')
+    parser.add_argument('--labels', type=str, default=None, help='path to labels.txt file')
     parser.add_argument('--output-file', type=str, default='coco_annotations.json', help='path to output COCO annotations file')
     parser.add_argument('--score-thresh', type=float, default=0.3, help='score threshold for filtering annotations')
     parser.add_argument('-d', '--device', type=str, default='cpu')
